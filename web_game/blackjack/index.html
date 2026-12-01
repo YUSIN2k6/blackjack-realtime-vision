@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blackjack Casino - Card Shop Edition</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<div class="game-wrapper">
+    <!-- LEFT SIDEBAR: YOUR STAKE PANEL -->
+    <aside class="stake-panel">
+        <div class="stake-header">
+            <span class="title">YOUR STAKE</span>
+            <div class="cash-badge" id="sidebar-cash-badge">CASH $100,000</div>
+        </div>
+
+        <!-- BET AMOUNT INPUT & CHIPS -->
+        <div class="bet-section">
+            <div class="section-label">BET AMOUNT</div>
+            <div class="input-row">
+                <input type="text" id="bet-input" placeholder="Type an amount" value="1000" spellcheck="false" autocomplete="off">
+                <button class="btn-clear" id="btn-clear">CLEAR</button>
+            </div>
+
+            <!-- QUICK CHIP BUTTONS -->
+            <div class="quick-chips-grid">
+                <button class="btn-quick" data-add="10">+10</button>
+                <button class="btn-quick" data-add="100">+100</button>
+                <button class="btn-quick" data-add="1000">+1K</button>
+                <button class="btn-quick" data-add="10000">+10K</button>
+            </div>
+
+            <!-- BET MODIFIERS -->
+            <div class="modifiers-row">
+                <button class="btn-modifier" id="btn-half">HALF</button>
+                <button class="btn-modifier" id="btn-double-bet">DOUBLE</button>
+                <button class="btn-modifier" id="btn-all-in">ALL IN</button>
+            </div>
+        </div>
+
+        <!-- TABLE LIMITS -->
+        <div class="limits-section">
+            <div class="section-label">TABLE LIMITS</div>
+            <div class="limit-row">
+                <span class="label">Your cash</span>
+                <span class="val" id="disp-player-cash">$100000,00</span>
+            </div>
+            <div class="limit-row">
+                <span class="label">Smallest bet</span>
+                <span class="val">$1,00</span>
+            </div>
+            <div class="limit-row">
+                <span class="label">Largest bet</span>
+                <span class="val">No limit</span>
+            </div>
+        </div>
+
+        <!-- ON THE TABLE (BOTTOM OF LEFT PANEL) -->
+        <div class="on-table-section">
+            <div class="on-table-header">
+                <span class="section-label">ON THE TABLE</span>
+                <button class="btn-rebet" id="btn-rebet">REBET</button>
+            </div>
+
+            <div class="table-bet-display" id="table-bet-display">
+                <div class="primary-text" id="on-table-primary">$1000,00</div>
+                <div class="secondary-text" id="on-table-secondary">Cash bet</div>
+            </div>
+
+            <button class="btn-quick-double" id="btn-prompt-double" style="display: none;">DOUBLE $2000?</button>
+
+            <div class="session-stats">
+                <div class="stat-line">
+                    <span class="s-label">This session</span>
+                    <span class="s-val positive" id="session-profit">+$0,00</span>
+                </div>
+                <div class="stat-line">
+                    <span class="s-label">Wins / losses</span>
+                    <span class="s-val" id="session-record">0 / 0</span>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- MAIN GAMEPLAY AREA: BLACKJACK TABLE -->
+    <main class="game-table">
+        <!-- TOP HEADER -->
+        <div class="table-top-bar">
+            <div class="table-title">BLACKJACK</div>
+            <div class="table-top-right">
+                <div class="history-streak" id="history-streak">
+                    <span class="history-label">LAST 1:</span>
+                    <span class="streak-item x0">x0</span>
+                </div>
+                <div class="goal-pill">BEAT THE DEALER TO 21</div>
+            </div>
+        </div>
+
+        <!-- DEALER HAND AREA -->
+        <div class="dealer-section">
+            <div class="section-header">
+                <span class="header-name">DEALER</span>
+                <span class="score-badge" id="dealer-score-badge"></span>
+            </div>
+            <div class="cards-container" id="dealer-cards">
+                <!-- Cards injected dynamically -->
+            </div>
+        </div>
+
+        <!-- CENTER ANNOUNCEMENT AREA -->
+        <div class="center-stage">
+            <div class="announcement-main" id="main-announcement">Place your stake and press DEAL.</div>
+            <div class="announcement-sub" id="sub-announcement"></div>
+        </div>
+
+        <!-- PLAYER HAND AREA -->
+        <div class="player-section">
+            <div class="section-header">
+                <span class="player-header-text" id="player-status-badge">YOU</span>
+            </div>
+            <div class="cards-container" id="player-cards">
+                <!-- Cards injected dynamically -->
+            </div>
+        </div>
+
+        <!-- RULES SUBTITLE -->
+        <div class="table-rules-footer">
+            Dealer stands on 17 · 5-card Charlie wins · double · split to 4 hands · surrender (see RULES)
+        </div>
+
+        <!-- BOTTOM ACTION CONTROLS -->
+        <div class="action-bar">
+            <div class="main-buttons-group" id="main-actions-group">
+                <!-- Injected dynamically based on game state: DEAL, HIT, STAND, DOUBLE, SPLIT, SURRENDER, DEAL AGAIN -->
+            </div>
+        </div>
+    </main>
+</div>
+
+<script src="blackjack.js"></script>
+</body>
+</html>
