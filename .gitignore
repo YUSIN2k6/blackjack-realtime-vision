@@ -1,0 +1,31 @@
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Datasets & Archives (đưa vào GitHub Releases)
+data/Playing Cards.v1i.yolov8/
+data/dataset/
+data/cards_vn_traditional/
+*.zip
+*.tar.gz
+
+# Videos quay màn hình & đầu ra
+data/real_captures/
+output_videos/
+*.mp4
+*.avi
+
+# Kết quả train YOLO & trọng số nền tạm
+runs_yolo/
+runs/
+yolov8n.pt
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

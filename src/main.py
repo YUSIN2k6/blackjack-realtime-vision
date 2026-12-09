@@ -46,6 +46,7 @@ user32 = ctypes.windll.user32
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
 WS_EX_TRANSPARENT = 0x00000020
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
 VK_SHIFT = 0x10
 VK_F1 = 0x70
 VK_F2 = 0x71
@@ -192,7 +193,23 @@ class VisionDesktopApp:
             relief=tk.FLAT,
             cursor="hand2",
         )
-        self.btn_overlay.pack(side=tk.LEFT, padx=(0, 16))
+        self.btn_overlay.pack(side=tk.LEFT, padx=(0, 8))
+
+        # NÚT CHUYỂN CHẾ ĐỘ AI (OpenCV+CNN <-> YOLOv8)
+        self.btn_mode = tk.Button(
+            top_bar,
+            text="AI: OpenCV + CNN",
+            command=self.toggle_detector_mode,
+            bg="#7c3aed",
+            fg="#ffffff",
+            activebackground="#6d28d9",
+            font=("Segoe UI", 11, "bold"),
+            padx=14,
+            pady=6,
+            relief=tk.FLAT,
+            cursor="hand2",
+        )
+        self.btn_mode.pack(side=tk.LEFT, padx=(0, 12))
 
         self.status_label = tk.Label(
             top_bar,
@@ -293,6 +310,20 @@ class VisionDesktopApp:
                 time.sleep(sleep_needed)
             else:
                 time.sleep(0.001)
+
+    def toggle_detector_mode(self):
+        """Chuyển đổi qua lại giữa chế độ OpenCV + CNN và YOLOv8."""
+        new_mode = "yolo" if self.detector.mode == "cnn" else "cnn"
+        try:
+            active_mode = self.detector.set_mode(new_mode)
+            if active_mode == "yolo":
+                self.btn_mode.config(text="AI: YOLOv8 (Tổng quát)", bg="#ec4899", activebackground="#db2777")
+                self.status_label.config(text="Trạng thái: Đã chuyển sang AI YOLOv8", fg="#f472b6")
+            else:
+                self.btn_mode.config(text="AI: OpenCV + CNN", bg="#7c3aed", activebackground="#6d28d9")
+                self.status_label.config(text="Trạng thái: Đã chuyển sang AI OpenCV + CNN", fg="#a78bfa")
+        except Exception as exc:
+            self.status_label.config(text=f"Lỗi bật YOLOv8: {exc}", fg="#ff4d4d")
 
     def toggle_overlay(self):
         """Chuyển đổi qua lại giữa Chế độ Cửa Sổ và Kính Trong Suốt (F1)."""
@@ -619,6 +650,11 @@ class VisionDesktopApp:
         hwnd_parent = user32.GetParent(self.overlay_win.winfo_id()) or self.overlay_win.winfo_id()
         cur_style = user32.GetWindowLongW(hwnd_parent, GWL_EXSTYLE)
         user32.SetWindowLongW(hwnd_parent, GWL_EXSTYLE, cur_style | WS_EX_TRANSPARENT)
+        # Ẩn lớp kính khỏi bộ chụp màn hình (mss) để YOLO/CNN không tự nhìn thấy viền xanh của chính mình
+        try:
+            user32.SetWindowDisplayAffinity(hwnd_parent, WDA_EXCLUDEFROMCAPTURE)
+        except Exception:
+            pass
 
     def exit_overlay_mode(self):
         """Tắt kính trong suốt và đưa lại giao diện cửa sổ bình thường."""
@@ -781,8 +817,8 @@ class VisionDesktopApp:
                     color = "#d97706" if is_hidden else "#00e676"
                     label = "[?]" if is_hidden else format_card_label(det["rank"], det["suit"])
 
-                    # Khung viền lá bài nổi trên bàn chơi (có lề pad=4px để không đè vào viền trắng của bài)
-                    pad = 4
+                    # Khung viền lá bài nổi trên bàn chơi (nới rộng lề ở chế độ YOLO để khung xanh không che mất góc bài)
+                    pad = 10 if self.detector.mode == "yolo" else 4
                     self.overlay_canvas.create_rectangle(x - pad, y - pad, x + w + pad, y + h + pad, outline=color, width=3)
                     # Nhãn bài nổi phía trên lá bài
                     self.overlay_canvas.create_rectangle(x - pad, y - pad - 28, x - pad + 65, y - pad, fill="#0d1424", outline=color, width=1)

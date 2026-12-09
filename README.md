@@ -20,9 +20,9 @@
 
 Hệ thống kết hợp giữa **Môi trường Giả lập Bàn chơi Casino Blackjack (Web Engine)** và **Hệ thống AI Thị giác Máy tính Real-time (Computer Vision Assistant)**:
 - Tự động phát hiện vị trí các lá bài trên bàn nỉ tối màu.
-- Ứng dụng **Mạng nơ-ron tích chập (CNN - PyTorch)** phân rã góc lá bài để nhận dạng độc lập:
-  - **Số trên (Rank - 13 lớp):** `A, 2, 3, 4, 5, 6, 7, 8, 9, 10, J, Q, K`
-  - **Chất dưới (Suit - 4 lớp):** `♠ Spades (Bích), ♣ Clubs (Chuồn), ♦ Diamonds (Rô), ♥ Hearts (Cơ)`
+- Ứng dụng **2 chế độ AI chuyển đổi trực tiếp** ngay trên app:
+  - **`AI: OpenCV + CNN`:** Siêu nhẹ 30 FPS, phân rã góc lá bài cho **Số trên (Rank - 13 lớp)** và **Chất dưới (Suit - 4 lớp)**, tối ưu cho Web Game 2D.
+  - **`AI: YOLOv8 (Tổng quát)`:** Nhận diện trực tiếp 52 lá bài bằng `YOLOv8n` (`mAP@50 = 100%`), hỗ trợ bài nghiêng góc, xếp chồng, video YouTube/camera thực tế, kèm lọc bỏ góc ngược trùng lặp.
 - Tự động tính điểm (xử lý Soft/Hard Ace, 5-Card Charlie, Blackjack tự nhiên).
 - Tính toán **tỷ lệ % xác suất khuyến nghị (`HIT`, `STAND`, `DOUBLE`)** theo **bộ bài 1-Deck (52 lá)** có trừ các lá bài đã lộ trên bàn, kết hợp luật Dealer dừng ở mọi 17, Peek và 5-Card Charlie.
 - Quay video demo chất lượng cao 30 FPS để nộp báo cáo.
@@ -74,7 +74,7 @@ Hệ thống kết hợp giữa **Môi trường Giả lập Bàn chơi Casino B
 - Hiển thị trực tiếp màn hình kèm khung Bounding Box và bảng gợi ý AI.
 - **Kéo thả vị trí trực tiếp:** Nhấn giữ chuột trái và kéo trực tiếp trên màn hình xem trước trong app để đặt khung `DEALER / PLAYER / ADVICE` vào vị trí đẹp nhất.
 - **Tùy chỉnh cỡ chữ:** Dùng thanh trượt **`Cỡ chữ`** ngay trên thanh tinh chỉnh trong app chính.
-- Đầy đủ các nút điều khiển: **`QUAY`**, **`DỪNG`**, **`🔄 LÀM MỚI (Shift+F3)`**, **`BẬT KÍNH TRONG SUỐT (Shift+F1)`**.
+- Đầy đủ các nút điều khiển: **`QUAY`**, **`DỪNG`**, **`🔄 LÀM MỚI (Shift+F3)`**, **`BẬT KÍNH TRONG SUỐT (Shift+F1)`**, **`AI: OpenCV + CNN` ⇄ `AI: YOLOv8`**.
 
 ```
 DEALER: 10 D, [?]
@@ -104,12 +104,14 @@ DAMH/
 ├── requirements.txt            # Thư viện phụ thuộc (OpenCV, PyTorch, MSS, Pillow)
 ├── prepare_dataset.py          # Script tự động cắt và sinh dataset Số & Chất
 ├── train_ai.py                 # Script huấn luyện 2 mạng CNN PyTorch (RankNet & SuitNet)
+├── train_yolo.py               # Script huấn luyện YOLOv8n (tập dữ liệu tải từ GitHub Releases)
 │
-├── models/                     # Thư mục chứa trọng số AI đã huấn luyện (Acc: 100%)
+├── models/                     # Thư mục chứa trọng số AI đã huấn luyện
 │   ├── rank_cnn.pth            # Model nhận diện 13 Số trên (A -> K)
 │   ├── rank_classes.json       # Danh sách 13 nhãn số
 │   ├── suit_cnn.pth            # Model nhận diện 4 Chất dưới (Bích, Chuồn, Rô, Cơ)
-│   └── suit_classes.json       # Danh sách 4 nhãn chất
+│   ├── suit_classes.json       # Danh sách 4 nhãn chất
+│   └── yolo_cards.pt           # Model YOLOv8n nhận diện 52 lá bài (tổng quát)
 │
 ├── src/                        # Mã nguồn ứng dụng Python Thị Giác Máy Tính
 │   ├── main.py                 # Ứng dụng Desktop Tkinter chính + Luồng 30 FPS

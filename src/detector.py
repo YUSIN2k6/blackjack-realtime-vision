@@ -101,15 +101,91 @@ class CardDetector:
         self.suit_model.eval()
 
         self.tracked_cards = []
+        self.mode = "cnn"  # "cnn" (OpenCV + CNN) hoặc "yolo" (YOLOv8)
+        self.yolo_model = None
+        self.yolo_model_path = os.path.join(models_dir, "yolo_cards.pt")
+
+    def set_mode(self, mode: str) -> str:
+        """Chuyển đổi giữa chế độ 'cnn' (OpenCV + CNN) và 'yolo' (YOLOv8)."""
+        mode = mode.lower()
+        if mode == "yolo":
+            if self.yolo_model is None:
+                if not os.path.exists(self.yolo_model_path):
+                    raise FileNotFoundError(f"Chưa tìm thấy model YOLO tại: {self.yolo_model_path}")
+                from ultralytics import YOLO
+                self.yolo_model = YOLO(self.yolo_model_path)
+            self.mode = "yolo"
+        else:
+            self.mode = "cnn"
+        self.tracked_cards = []
+        return self.mode
+
+    @staticmethod
+    def _parse_yolo_label(cls_name: str) -> tuple[str, str, str]:
+        suit_map = {"C": "clubs", "D": "diamonds", "H": "hearts", "S": "spades"}
+        s_char = cls_name[-1].upper()
+        r_name = cls_name[:-1].upper()
+        s_name = suit_map.get(s_char, "spades")
+        return r_name, s_name, f"{r_name}_of_{s_name}"
+
+    def _detect_yolo_raw(self, frame: np.ndarray) -> list[dict]:
+        if self.yolo_model is None:
+            return []
+        dev = 0 if self.device.type == "cuda" else "cpu"
+        results = self.yolo_model.predict(frame, imgsz=1280, conf=0.25, iou=0.45, verbose=False, device=dev)
+        raw_dets = []
+        for r in results:
+            if r.boxes is None:
+                continue
+            names = r.names
+            for box in r.boxes:
+                x1, y1, x2, y2 = box.xyxy[0].tolist()
+                conf = float(box.conf[0].item())
+                cls_id = int(box.cls[0].item())
+                cls_name = str(names[cls_id])
+                r_name, s_name, label = self._parse_yolo_label(cls_name)
+                raw_dets.append({
+                    "label": label,
+                    "rank": r_name,
+                    "suit": s_name,
+                    "score": conf,
+                    "box": (int(x1), int(y1), max(1, int(x2 - x1)), max(1, int(y2 - y1))),
+                    "is_hidden": False,
+                })
+        dets = _nms(raw_dets, iou_thresh=0.35)
+        # Loại bỏ góc ngược của cùng 1 lá bài (2 góc trùng nhãn nằm gần nhau trong phạm vi 1 lá bài)
+        dets.sort(key=lambda d: d["score"], reverse=True)
+        filtered = []
+        for d in dets:
+            cx = d["box"][0] + d["box"][2] / 2
+            cy = d["box"][1] + d["box"][3] / 2
+            is_dup_corner = any(
+                f["label"] == d["label"]
+                and ((cx - (f["box"][0] + f["box"][2] / 2)) ** 2 + (cy - (f["box"][1] + f["box"][3] / 2)) ** 2) ** 0.5 < 220
+                for f in filtered
+            )
+            if not is_dup_corner:
+                filtered.append(d)
+        return filtered
 
     def detect(self, frame: np.ndarray) -> dict:
         """
-        Nhận diện tức thì:
-        1. Ngưỡng thích ứng 175 giúp bắt dính lá bài ngay từ khung hình đầu tiên (<30ms)
-        2. Xử lý suy luận hàng loạt (Batch Inference) chạy song song toàn bộ lá bài trong 2ms
+        Nhận diện tức thì theo chế độ đang chọn ('cnn' hoặc 'yolo').
         """
+        fh, fw = frame.shape[:2]
+        if self.mode == "yolo":
+            detections = self._detect_yolo_raw(frame)
+            if not detections and not self.tracked_cards:
+                return {"detections": [], "dealer_cards": [], "player_cards": []}
+        else:
+            detections = self._detect_cnn_raw(frame, fh, fw)
+            if detections is None:
+                return {"detections": [], "dealer_cards": [], "player_cards": []}
+
+        return self._track_and_split(detections, fh)
+
+    def _detect_cnn_raw(self, frame: np.ndarray, fh: int, fw: int) -> list[dict] | None:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
-        fh, fw = gray.shape[:2]
 
         # Ngưỡng 185 tách biệt triệt để lá bài thật khỏi các khung vẽ overlay (xanh lá ~148, vàng hổ phách ~135)
         # Sử dụng RETR_LIST để tìm toàn bộ lá bài ngay cả khi cửa sổ trình duyệt có viền sáng hoặc taskbar
@@ -143,11 +219,7 @@ class CardDetector:
         # Nếu không có lá bài nào trên bàn (giữa hai ván hoặc vừa bấm chia bài), tự động xóa sạch bộ nhớ theo dõi ván cũ
         if not card_candidates:
             self.tracked_cards = []
-            return {
-                "detections": [],
-                "dealer_cards": [],
-                "player_cards": [],
-            }
+            return None
 
         raw_dets = []
         up_card_indices = []
@@ -216,20 +288,28 @@ class CardDetector:
                     "is_hidden": False,
                 })
 
-        detections = _nms(raw_dets, iou_thresh=0.2)
+        return _nms(raw_dets, iou_thresh=0.2)
 
+    def _track_and_split(self, detections: list[dict], fh: int) -> dict:
         # 4. Ổn định hoá nhãn theo thời gian (Temporal Stabilization) tránh rung lắc, đổi số liên tục
         new_tracked = []
+        used_trk_ids = set()
         for det in detections:
             x, y, w, h = det["box"]
             matched = None
+            matched_idx = -1
             best_dist = 45
-            for trk in self.tracked_cards:
+            for idx, trk in enumerate(self.tracked_cards):
+                if idx in used_trk_ids:
+                    continue
                 tx, ty = trk["box"][:2]
                 dist = ((x - tx) ** 2 + (y - ty) ** 2) ** 0.5
                 if dist < best_dist:
                     best_dist = dist
                     matched = trk
+                    matched_idx = idx
+            if matched_idx >= 0:
+                used_trk_ids.add(matched_idx)
 
             if matched:
                 if det.get("is_hidden", False) or det["rank"] == "?":
@@ -256,6 +336,7 @@ class CardDetector:
                     "is_hidden": (rank == "?" or suit == "hidden"),
                     "hits": matched["hits"] + 1,
                     "mismatches": mismatches,
+                    "missed": 0,
                 })
             else:
                 new_tracked.append({
@@ -267,7 +348,18 @@ class CardDetector:
                     "is_hidden": det.get("is_hidden", False),
                     "hits": 1,
                     "mismatches": 0,
+                    "missed": 0,
                 })
+
+        # Giữ lại các lá bài ở chế độ YOLO nếu bị hụt tối đa 5 frame liên tiếp để chống nhấp nháy
+        if self.mode == "yolo":
+            for idx, trk in enumerate(self.tracked_cards):
+                if idx not in used_trk_ids:
+                    missed = trk.get("missed", 0) + 1
+                    if missed <= 5:
+                        trk_copy = dict(trk)
+                        trk_copy["missed"] = missed
+                        new_tracked.append(trk_copy)
 
         self.tracked_cards = new_tracked
         final_detections = self.tracked_cards
