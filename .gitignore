@@ -29,3 +29,8 @@ yolov8n.pt
 .idea/
 .DS_Store
 Thumbs.db
+
+# Thư mục báo cáo
+baocao/
+
+.baocao/

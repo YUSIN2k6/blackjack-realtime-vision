@@ -163,10 +163,10 @@ class VisionDesktopApp:
         )
         self.btn_stop.pack(side=tk.LEFT, padx=(0, 8))
 
-        # NÚT LÀM MỚI (Shift+F3)
+        # NÚT LÀM MỚI (phím tắt Shift+F3)
         self.btn_refresh = tk.Button(
             top_bar,
-            text="🔄 LÀM MỚI (Shift+F3)",
+            text="🔄 LÀM MỚI",
             command=self.refresh_vision,
             bg="#0284c7",
             fg="#ffffff",
@@ -179,10 +179,10 @@ class VisionDesktopApp:
         )
         self.btn_refresh.pack(side=tk.LEFT, padx=(0, 12))
 
-        # NÚT BẬT KÍNH TRONG SUỐT (Shift+F1)
+        # NÚT BẬT KÍNH TRONG SUỐT (phím tắt Shift+F1)
         self.btn_overlay = tk.Button(
             top_bar,
-            text="BẬT KÍNH TRONG SUỐT (Shift+F1)",
+            text="BẬT KÍNH TRONG SUỐT",
             command=self.toggle_overlay,
             bg="#f5b927",
             fg="#0b101d",

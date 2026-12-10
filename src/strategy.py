@@ -201,9 +201,11 @@ def recommend_action(player_hand: dict, dealer_cards: list[str]) -> dict:
 
     deck_probs = _build_1deck_probs(cards, dealer_cards)
     evs: dict[str, float] = {
-        "STAND": _stand_ev(total, p_len, d_val, deck_probs),
         "HIT": _hit_ev(total, is_soft, p_len, d_val, deck_probs),
     }
+    # Chỉ cho phép STAND khi đạt từ 16 điểm trở lên
+    if total >= 16:
+        evs["STAND"] = _stand_ev(total, p_len, d_val, deck_probs)
     d_ev = _double_ev(total, is_soft, p_len, d_val, deck_probs)
     if d_ev is not None:
         evs["DOUBLE"] = d_ev
