@@ -17,8 +17,16 @@ def format_card_label(rank: str, suit: str) -> str:
     return f"{rank} {s}".strip()
 
 
-def draw_overlay(frame: np.ndarray, det_result: dict, p_hand: dict, advice: dict, hud_pos: tuple[int, int] = (16, 16)) -> np.ndarray:
+def draw_overlay(
+    frame: np.ndarray,
+    det_result: dict,
+    p_hand: dict,
+    advice: dict,
+    hud_pos: tuple[int, int] = (16, 16),
+    hud_font_size: int = 13,
+) -> np.ndarray:
     vis = frame.copy()
+    fh, fw = vis.shape[:2]
     detections = det_result.get("detections", [])
 
     for det in detections:
@@ -51,18 +59,25 @@ def draw_overlay(frame: np.ndarray, det_result: dict, p_hand: dict, advice: dict
     probs = advice.get("probs", {"HIT": 0, "STAND": 0, "DOUBLE": 0})
     best_action = advice.get("action", "WAIT")
 
-    # Khung HUD bán trong suốt to rõ (504x189) đặt tại vị trí hud_pos
-    hx, hy = int(hud_pos[0]), int(hud_pos[1])
-    x1, y1, x2, y2 = hx, hy, hx + 504, hy + 189
+    # Tỷ lệ khung HUD và cỡ chữ theo hud_font_size (mặc định 13 -> scale 0.75, khung 504x189)
+    ratio = max(0.75, min(2.0, hud_font_size / 13.0))
+    box_w = min(fw - 16, int(504 * ratio))
+    box_h = min(fh - 16, int(189 * ratio))
+    hx = max(0, min(fw - box_w, int(hud_pos[0])))
+    hy = max(0, min(fh - box_h, int(hud_pos[1])))
+    x1, y1, x2, y2 = hx, hy, hx + box_w, hy + box_h
+
     hud_bg = vis.copy()
     cv2.rectangle(hud_bg, (x1, y1), (x2, y2), (13, 20, 36), -1)
     cv2.addWeighted(hud_bg, 0.72, vis, 0.28, 0, vis)
     cv2.rectangle(vis, (x1, y1), (x2, y2), (245, 185, 39), 2)
 
     font = cv2.FONT_HERSHEY_SIMPLEX
-    cv2.putText(vis, f"DEALER: {dealer_str}", (x1 + 14, y1 + 34), font, 0.75, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(vis, f"PLAYER ({player_score}): {player_str}", (x1 + 14, y1 + 68), font, 0.75, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(vis, "ADVICE:", (x1 + 14, y1 + 104), font, 0.75, (39, 185, 245), 2, cv2.LINE_AA)
+    f_scale = 0.75 * ratio
+    thickness = 2 if ratio < 1.35 else 3
+    cv2.putText(vis, f"DEALER: {dealer_str}", (x1 + int(14 * ratio), y1 + int(34 * ratio)), font, f_scale, (255, 255, 255), thickness, cv2.LINE_AA)
+    cv2.putText(vis, f"PLAYER ({player_score}): {player_str}", (x1 + int(14 * ratio), y1 + int(68 * ratio)), font, f_scale, (255, 255, 255), thickness, cv2.LINE_AA)
+    cv2.putText(vis, "ADVICE:", (x1 + int(14 * ratio), y1 + int(104 * ratio)), font, f_scale, (39, 185, 245), thickness, cv2.LINE_AA)
 
     sorted_actions = sorted(
         [("HIT", probs.get("HIT", 0)), ("STAND", probs.get("STAND", 0)), ("DOUBLE", probs.get("DOUBLE", 0))],
@@ -71,9 +86,9 @@ def draw_overlay(frame: np.ndarray, det_result: dict, p_hand: dict, advice: dict
     )
 
     for idx, (act_name, pct_val) in enumerate(sorted_actions):
-        y_pos = y1 + 104 + idx * 32
+        y_pos = y1 + int((104 + idx * 32) * ratio)
         is_top = (act_name == best_action) and (pct_val > 0)
         text_color = (0, 255, 120) if is_top else (200, 210, 225)
-        cv2.putText(vis, f"{act_name} ({pct_val}%)", (x1 + 125, y_pos), font, 0.75, text_color, 2, cv2.LINE_AA)
+        cv2.putText(vis, f"{act_name} ({pct_val}%)", (x1 + int(125 * ratio), y_pos), font, f_scale, text_color, thickness, cv2.LINE_AA)
 
     return vis

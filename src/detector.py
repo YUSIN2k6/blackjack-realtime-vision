@@ -93,11 +93,11 @@ class CardDetector:
 
         # Nạp mô hình PyTorch vào GPU/CPU
         self.rank_model = CardPatchCNN(num_classes=len(self.rank_classes)).to(self.device)
-        self.rank_model.load_state_dict(torch.load(rank_model_path, map_location=self.device))
+        self.rank_model.load_state_dict(self._load_state_dict(rank_model_path))
         self.rank_model.eval()
 
         self.suit_model = CardPatchCNN(num_classes=len(self.suit_classes)).to(self.device)
-        self.suit_model.load_state_dict(torch.load(suit_model_path, map_location=self.device))
+        self.suit_model.load_state_dict(self._load_state_dict(suit_model_path))
         self.suit_model.eval()
 
         self.tracked_cards = []
@@ -120,6 +120,12 @@ class CardDetector:
         self.tracked_cards = []
         return self.mode
 
+    def _load_state_dict(self, path: str) -> dict:
+        try:
+            return torch.load(path, map_location=self.device, weights_only=True)
+        except TypeError:
+            return torch.load(path, map_location=self.device)
+
     @staticmethod
     def _parse_yolo_label(cls_name: str) -> tuple[str, str, str]:
         suit_map = {"C": "clubs", "D": "diamonds", "H": "hearts", "S": "spades"}
@@ -128,11 +134,19 @@ class CardDetector:
         s_name = suit_map.get(s_char, "spades")
         return r_name, s_name, f"{r_name}_of_{s_name}"
 
-    def _detect_yolo_raw(self, frame: np.ndarray) -> list[dict]:
+    @staticmethod
+    def _normalize_corner(corner_bgr: np.ndarray) -> np.ndarray:
+        """Cân bằng trắng nhẹ theo vùng nền trắng lá bài để chống lệch màu (Night Light / màn hình tối)."""
+        p95 = np.percentile(corner_bgr, 95, axis=(0, 1))
+        scale = np.where(p95 > 80.0, 255.0 / np.maximum(p95, 1.0), 1.0)
+        return np.clip(corner_bgr.astype(np.float32) * scale, 0, 255).astype(np.uint8)
+
+    def _detect_yolo_raw(self, frame: np.ndarray, fh: int) -> list[dict]:
         if self.yolo_model is None:
             return []
         dev = 0 if self.device.type == "cuda" else "cpu"
-        results = self.yolo_model.predict(frame, imgsz=1280, conf=0.25, iou=0.45, verbose=False, device=dev)
+        imgsz = 1280 if self.device.type == "cuda" else 640
+        results = self.yolo_model.predict(frame, imgsz=imgsz, conf=0.25, iou=0.45, verbose=False, device=dev)
         raw_dets = []
         for r in results:
             if r.boxes is None:
@@ -153,7 +167,8 @@ class CardDetector:
                     "is_hidden": False,
                 })
         dets = _nms(raw_dets, iou_thresh=0.35)
-        # Loại bỏ góc ngược của cùng 1 lá bài (2 góc trùng nhãn nằm gần nhau trong phạm vi 1 lá bài)
+        # Loại bỏ góc ngược của cùng 1 lá bài theo tỷ lệ chiều cao màn hình
+        dup_dist = max(120.0, fh * 0.20)
         dets.sort(key=lambda d: d["score"], reverse=True)
         filtered = []
         for d in dets:
@@ -161,12 +176,89 @@ class CardDetector:
             cy = d["box"][1] + d["box"][3] / 2
             is_dup_corner = any(
                 f["label"] == d["label"]
-                and ((cx - (f["box"][0] + f["box"][2] / 2)) ** 2 + (cy - (f["box"][1] + f["box"][3] / 2)) ** 2) ** 0.5 < 220
+                and ((cx - (f["box"][0] + f["box"][2] / 2)) ** 2 + (cy - (f["box"][1] + f["box"][3] / 2)) ** 2) ** 0.5 < dup_dist
                 for f in filtered
             )
             if not is_dup_corner:
                 filtered.append(d)
         return filtered
+
+    def _find_card_candidates(self, frame: np.ndarray, fh: int, fw: int) -> list[tuple[int, int, int, int]]:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+
+        # Giảm 2x kích thước ảnh xám khi tìm contour trên màn hình 2K/4K (>1920px) để giữ tốc độ 30 FPS
+        det_scale = 0.5 if fw > 1920 else 1.0
+        if det_scale != 1.0:
+            small_gray = cv2.resize(gray, (int(fw * det_scale), int(fh * det_scale)), interpolation=cv2.INTER_AREA)
+        else:
+            small_gray = gray
+
+        # Ngưỡng 162 tách biệt lá bài thật khỏi khung vẽ overlay (xanh ~150, vàng ~143) và chịu được màn hình tối/Night Light mạnh
+        _, thresh = cv2.threshold(small_gray, 162, 255, cv2.THRESH_BINARY)
+        cnts, _ = cv2.findContours(thresh, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+
+        # Lọc theo tỷ lệ tương đối màn hình để chạy chuẩn trên mọi độ phân giải, DPI và mức zoom trình duyệt
+        inv_scale = 1.0 / det_scale
+        min_w = max(48, int(fw * 0.022))
+        max_w = int(fw * 0.30)
+        min_h = max(68, int(fh * 0.050))
+        max_h = int(fh * 0.50)
+
+        raw_candidates = []
+        for c in cnts:
+            sx, sy, sw, sh = cv2.boundingRect(c)
+            x = int(sx * inv_scale)
+            y = int(sy * inv_scale)
+            w = int(sw * inv_scale)
+            h = int(sh * inv_scale)
+            if not (min_w <= w <= max_w and min_h <= h <= max_h):
+                continue
+            aspect = h / float(w) if w > 0 else 0.0
+            if not (1.10 <= aspect <= 1.80):
+                continue
+            small_area = sw * sh
+            extent = cv2.contourArea(c) / float(small_area) if small_area > 0 else 0.0
+            if extent >= 0.65:
+                raw_candidates.append((x, y, w, h, w * h))
+
+        # Giữ lại khung viền lớn nhất của lá bài (loại bỏ các khung nhỏ lồng bên trong hình vẽ lá bài)
+        raw_candidates.sort(key=lambda b: b[4], reverse=True)
+        card_candidates = []
+        for cand in raw_candidates:
+            x1, y1, w1, h1, _ = cand
+            cx, cy = x1 + w1 / 2, y1 + h1 / 2
+            if not any(kx <= cx <= kx + kw and ky <= cy <= ky + kh for kx, ky, kw, kh in card_candidates):
+                card_candidates.append((x1, y1, w1, h1))
+        return card_candidates
+
+    def _warp_corner(self, frame: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray | None:
+        x, y, w, h = box
+        card_roi = frame[y : y + h, x : x + w]
+        if card_roi.shape[0] < 10 or card_roi.shape[1] < 10:
+            return None
+        dst_pts = np.float32([[0, 0], [43, 0], [0, 93]])
+        src_pts = np.float32([
+            [w * 0.03, h * 0.03],
+            [w * 0.25, h * 0.03],
+            [w * 0.03, h * 0.38],
+        ])
+        M = cv2.getAffineTransform(src_pts, dst_pts)
+        interp = cv2.INTER_AREA if w > 192 else cv2.INTER_LINEAR
+        return cv2.warpAffine(card_roi, M, (43, 93), flags=interp, borderMode=cv2.BORDER_REPLICATE)
+
+    def probe_has_cards(self, frame: np.ndarray) -> bool:
+        """Kiểm tra nhanh khung hình có lá bài thật hay không mà không làm thay đổi trạng thái tracking."""
+        fh, fw = frame.shape[:2]
+        if self.mode == "yolo":
+            return len(self._detect_yolo_raw(frame, fh)) > 0
+        for box in self._find_card_candidates(frame, fh, fw):
+            corner_bgr = self._warp_corner(frame, box)
+            if corner_bgr is None:
+                continue
+            corner_gray = cv2.cvtColor(corner_bgr, cv2.COLOR_BGR2GRAY)
+            if float(corner_gray.std()) >= 10.0:
+                return True
+        return False
 
     def detect(self, frame: np.ndarray) -> dict:
         """
@@ -174,7 +266,7 @@ class CardDetector:
         """
         fh, fw = frame.shape[:2]
         if self.mode == "yolo":
-            detections = self._detect_yolo_raw(frame)
+            detections = self._detect_yolo_raw(frame, fh)
             if not detections and not self.tracked_cards:
                 return {"detections": [], "dealer_cards": [], "player_cards": []}
         else:
@@ -185,36 +277,7 @@ class CardDetector:
         return self._track_and_split(detections, fh)
 
     def _detect_cnn_raw(self, frame: np.ndarray, fh: int, fw: int) -> list[dict] | None:
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
-
-        # Ngưỡng 185 tách biệt triệt để lá bài thật khỏi các khung vẽ overlay (xanh lá ~148, vàng hổ phách ~135)
-        # Sử dụng RETR_LIST để tìm toàn bộ lá bài ngay cả khi cửa sổ trình duyệt có viền sáng hoặc taskbar
-        _, thresh = cv2.threshold(gray, 185, 255, cv2.THRESH_BINARY)
-        cnts, _ = cv2.findContours(thresh, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-
-        raw_candidates = []
-        for c in cnts:
-            x, y, w, h = cv2.boundingRect(c)
-            aspect = h / float(w) if w > 0 else 0
-            bbox_area = w * h
-            # Lọc chính xác lá bài thật (kích thước chuẩn ~230x320px), loại bỏ hoàn toàn các khung nhỏ vẽ chân dung bên trong lá hình K, Q, J
-            if bbox_area > 45000 and 1.10 <= aspect <= 1.80 and w > 180 and h > 220:
-                raw_candidates.append((x, y, w, h, bbox_area))
-
-        # Giữ lại khung viền lớn nhất của lá bài (loại bỏ các khung nhỏ lồng bên trong hình vẽ lá bài)
-        raw_candidates.sort(key=lambda b: b[4], reverse=True)
-        card_candidates = []
-        for cand in raw_candidates:
-            x1, y1, w1, h1, _ = cand
-            cx, cy = x1 + w1 / 2, y1 + h1 / 2
-            is_inside = False
-            for k in card_candidates:
-                kx, ky, kw, kh = k
-                if kx <= cx <= kx + kw and ky <= cy <= ky + kh:
-                    is_inside = True
-                    break
-            if not is_inside:
-                card_candidates.append((x1, y1, w1, h1))
+        card_candidates = self._find_card_candidates(frame, fh, fw)
 
         # Nếu không có lá bài nào trên bàn (giữa hai ván hoặc vừa bấm chia bài), tự động xóa sạch bộ nhớ theo dõi ván cũ
         if not card_candidates:
@@ -226,17 +289,15 @@ class CardDetector:
         t_ranks = []
         t_suits = []
 
-        # 2. Phân loại lá bài úp và trích xuất đặc trưng bài ngửa
-        for idx, (x, y, w, h) in enumerate(card_candidates):
-            cx1, cy1 = x + int(w * 0.03), y + int(h * 0.03)
-            cx2, cy2 = x + int(w * 0.25), y + int(h * 0.38)
-            corner_bgr = frame[cy1:cy2, cx1:cx2]
-            if corner_bgr.shape[0] < 10 or corner_bgr.shape[1] < 10:
+        # 2. Phân loại lá bài úp và trích xuất đặc trưng bài ngửa (chuẩn hóa sub-pixel về đúng góc mẫu 43x93)
+        for x, y, w, h in card_candidates:
+            corner_bgr = self._warp_corner(frame, (x, y, w, h))
+            if corner_bgr is None:
                 continue
 
-            # Kiểm tra bài úp dựa trên độ sáng góc bài
-            corner_gray_mean = cv2.cvtColor(corner_bgr, cv2.COLOR_BGR2GRAY).mean()
-            if corner_gray_mean < 165:
+            corner_gray = cv2.cvtColor(corner_bgr, cv2.COLOR_BGR2GRAY)
+            corner_gray_mean = float(corner_gray.mean())
+            if corner_gray_mean < 135.0:
                 raw_dets.append({
                     "label": "card_back",
                     "rank": "?",
@@ -247,12 +308,16 @@ class CardDetector:
                 })
                 continue
 
-            ch = corner_bgr.shape[0]
-            rank_bgr = corner_bgr[0 : int(ch * 0.36), :]
-            suit_bgr = corner_bgr[int(ch * 0.36) : int(ch * 0.85), :]
+            # Loại bỏ các vùng chữ nhật trắng trơn (cửa sổ/hộp thoại UI) không có ký tự số & chất
+            if float(corner_gray.std()) < 10.0:
+                continue
 
-            rank_rgb = cv2.cvtColor(cv2.resize(rank_bgr, (32, 32)), cv2.COLOR_BGR2RGB)
-            suit_rgb = cv2.cvtColor(cv2.resize(suit_bgr, (32, 32)), cv2.COLOR_BGR2RGB)
+            corner_wb = self._normalize_corner(corner_bgr)
+            rank_bgr = corner_wb[0:33, :]
+            suit_bgr = corner_wb[33:79, :]
+
+            rank_rgb = cv2.cvtColor(cv2.resize(rank_bgr, (32, 32), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+            suit_rgb = cv2.cvtColor(cv2.resize(suit_bgr, (32, 32), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
 
             t_r = torch.from_numpy(rank_rgb).permute(2, 0, 1).unsqueeze(0).float() / 127.5 - 1.0
             t_s = torch.from_numpy(suit_rgb).permute(2, 0, 1).unsqueeze(0).float() / 127.5 - 1.0
@@ -291,20 +356,21 @@ class CardDetector:
         return _nms(raw_dets, iou_thresh=0.2)
 
     def _track_and_split(self, detections: list[dict], fh: int) -> dict:
-        # 4. Ổn định hoá nhãn theo thời gian (Temporal Stabilization) tránh rung lắc, đổi số liên tục
+        # 4. Ổn định hoá nhãn theo thời gian (Temporal Stabilization) theo tỷ lệ kích thước lá bài
         new_tracked = []
         used_trk_ids = set()
         for det in detections:
             x, y, w, h = det["box"]
             matched = None
             matched_idx = -1
-            best_dist = 45
+            best_dist = float("inf")
             for idx, trk in enumerate(self.tracked_cards):
                 if idx in used_trk_ids:
                     continue
-                tx, ty = trk["box"][:2]
+                tx, ty, tw, _ = trk["box"]
                 dist = ((x - tx) ** 2 + (y - ty) ** 2) ** 0.5
-                if dist < best_dist:
+                max_dist = max(35.0, min(w, tw) * 0.55)
+                if dist < max_dist and dist < best_dist:
                     best_dist = dist
                     matched = trk
                     matched_idx = idx
@@ -364,7 +430,17 @@ class CardDetector:
         self.tracked_cards = new_tracked
         final_detections = self.tracked_cards
 
-        mid_y = fh * 0.48
+        # Tự động xác định ranh giới Dealer (hàng trên) vs Player (hàng dưới) bất kể vị trí cửa sổ trình duyệt
+        if final_detections:
+            cys = [d["box"][1] + d["box"][3] / 2.0 for d in final_detections]
+            avg_h = sum(d["box"][3] for d in final_detections) / len(final_detections)
+            min_cy, max_cy = min(cys), max(cys)
+            if (max_cy - min_cy) > max(40.0, avg_h * 0.75):
+                mid_y = (min_cy + max_cy) / 2.0
+            else:
+                mid_y = fh * 0.48
+        else:
+            mid_y = fh * 0.48
         dealer = sorted([d for d in final_detections if (d["box"][1] + d["box"][3] / 2) < mid_y], key=lambda d: d["box"][0])
         player = sorted([d for d in final_detections if (d["box"][1] + d["box"][3] / 2) >= mid_y], key=lambda d: d["box"][0])
 
